@@ -10,9 +10,27 @@ import (
 	"strings"
 )
 
+// endpoints
 const (
-	httpServicePattern = "/forecast/{latitude}/{longitude}"
+	port               = 8080
+	httpServicePattern = "/forecast/{x}/{y}"
 	weatherServiceHTTP = "https://api.weather.gov/gridpoints/AKQ/%d,%d/forecast?units=us"
+)
+
+// error messages
+const (
+	responseErrorMessage      = "Error reading response body: %s\n\n"
+	unmarshallingErrorMessage = "Error unmarshaling JSON: %s\n\n"
+	requestErrorMessage       = "The HTTP request failed with error %s\n\n"
+	apiErrorMessage           = "API request failed with status code: %d\n\n"
+	invalidXCoordMessage      = "x coordinate must be a number ... replace value '%s' with a legitimate coordinate"
+	invalidYCoordMessage      = "y coordinate must be a number ... replace value '%s' with a legitimate coordinate"
+)
+
+// front end messages
+const (
+	forecastMessage = "<h1>The forecast is %s with a %s temperature.</h1>"
+	errorTemplate   = "<h1>%v</h1>"
 )
 
 type Period struct {
@@ -30,44 +48,44 @@ type IPResponse struct {
 	Properties *Property `json:"properties"`
 }
 
-// validateCoordinates checks the latitude and longitude coordinates to see if they are legitimate numbers. If not then
+// validateCoordinates checks the x and longitude y to see if they are legitimate numbers. If not then
 // an error message is returned which is displayed to the user.
-func validateCoordinates(lat, long string) (int, int, error, error) {
+func validateCoordinates(x, y string) (int, int, error, error) {
 
-	var latitudeErr, longitudeErr error
-	latitude, err := strconv.Atoi(lat)
+	var xCoordErr, yCoordErr error
+	xCoord, err := strconv.Atoi(x)
 	if err != nil {
-		latitudeErr = fmt.Errorf("Latitude must be a number. Please replace value '%s' with a legitimate coordinate.", lat)
+		xCoordErr = fmt.Errorf(invalidXCoordMessage, x)
 	}
 
-	longitude, err := strconv.Atoi(long)
+	yCoord, err := strconv.Atoi(y)
 	if err != nil {
-		longitudeErr = fmt.Errorf("Longitude must be a number. Please replace value '%s' with a legitimate coordinate.", long)
+		yCoordErr = fmt.Errorf(invalidYCoordMessage, y)
 	}
 
-	return latitude, longitude, latitudeErr, longitudeErr
+	return xCoord, yCoord, xCoordErr, yCoordErr
 }
 
 // handleForecast handles the GET request, processes the path parameters to retrieve data, and displays the results
 func handleForecast(w http.ResponseWriter, r *http.Request) {
-	latitude, longitude, latitudeErr, longitudeErr := validateCoordinates(r.PathValue("latitude"), r.PathValue("longitude"))
+	xCoord, yCoord, xCoordErr, yCoordErr := validateCoordinates(r.PathValue("x"), r.PathValue("y"))
 
-	if latitudeErr != nil || longitudeErr != nil {
-		if latitudeErr != nil {
-			fmt.Fprintf(w, fmt.Sprintf("<h1>%v</h1>", latitudeErr))
+	if xCoordErr != nil || yCoordErr != nil {
+		if xCoordErr != nil {
+			fmt.Fprintf(w, fmt.Sprintf(errorTemplate, xCoordErr))
 		}
 
-		if longitudeErr != nil {
-			fmt.Fprintf(w, fmt.Sprintf("<h1>%v</h1>", longitudeErr))
+		if yCoordErr != nil {
+			fmt.Fprintf(w, fmt.Sprintf(errorTemplate, yCoordErr))
 		}
 		return
 	}
 
-	temp, condition, err := getNWSData(latitude, longitude)
+	temp, condition, err := getNWSData(xCoord, yCoord)
 	if err == nil {
-		fmt.Fprintf(w, fmt.Sprintf("<h1>The forecast is %s with a %s temperature.</h1>", condition, characterizeTemp(temp)))
+		fmt.Fprintf(w, fmt.Sprintf(forecastMessage, condition, characterizeTemp(temp)))
 	} else {
-		fmt.Fprintf(w, fmt.Sprintf("<h1>%v</h1>", err))
+		fmt.Fprintf(w, fmt.Sprintf(errorTemplate, err))
 	}
 }
 
@@ -97,25 +115,25 @@ func getNWSData(xValue, yValue int) (int, string, error) {
 
 	response, err := http.Get(url)
 	if err != nil {
-		fmt.Printf("The HTTP request failed with error %s\n\n", err)
+		fmt.Printf(requestErrorMessage, err)
 		return 0, "", err
 	}
 	defer response.Body.Close()
 
 	if response.StatusCode != http.StatusOK {
-		fmt.Printf("API request failed with status code: %d\n\n", response.StatusCode)
+		fmt.Printf(apiErrorMessage, response.StatusCode)
 	}
 
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
-		fmt.Printf("Error reading response body: %s\n\n", err)
+		fmt.Printf(responseErrorMessage, err)
 		return 0, "", err
 	}
 
 	var result IPResponse
 	err = json.Unmarshal(body, &result)
 	if err != nil {
-		fmt.Printf("Error unmarshaling JSON: %s\n\n", err)
+		fmt.Printf(unmarshallingErrorMessage, err)
 		return 0, "", err
 	}
 
@@ -129,7 +147,6 @@ func getNWSData(xValue, yValue int) (int, string, error) {
 func main() {
 	router := newAppMux()
 
-	port := 8081
 	server := http.Server{
 		Addr:    fmt.Sprintf(":%d", port),
 		Handler: router,
